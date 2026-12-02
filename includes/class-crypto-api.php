@@ -1,268 +1,331 @@
 <?php
+/**
+ * Crypto API Handler
+ *
+ * @package Crypto_Tooltip
+ */
 
-class Crypto_API {
-    private $api_url = 'https://api.alternative.me/v2/ticker/?convert=USD';
-    private $cache_key = 'crypto_api_data';
-    private $cache_ttl = 3600;
-    private static $instance = null;
+declare(strict_types=1);
 
-    public static function get_instance($api_url = '', $cache_ttl = 0) {
-        if (self::$instance === null) {
-            self::$instance = new self($api_url, $cache_ttl);
-        }
-        return self::$instance;
-    }
+if (!defined('ABSPATH')) {
+    exit;
+}
 
-    public function __construct($api_url = '', $cache_ttl = 0) {
-        if (!empty($api_url)) {
-            $this->api_url = $api_url;
-        }
-        if (!empty($cache_ttl) && is_int($cache_ttl)) {
-            $this->cache_ttl = $cache_ttl;
-        } elseif (defined('HOUR_IN_SECONDS')) {
-            $this->cache_ttl = HOUR_IN_SECONDS;
-        }
-    }
+/**
+ * Class Crypto_API
+ * Handles fetching, normalizing, and caching cryptocurrency data safely.
+ */
+class Crypto_API
+{
+    public const DEFAULT_API_URL     = 'https://api.alternative.me/v2/ticker/?convert=USD';
+    private const CACHE_KEY          = 'crypto_api_data';
+    private const STALE_CACHE_KEY    = 'crypto_api_data_stale';
+    private const BACKOFF_KEY        = 'crypto_api_error_backoff';
+    private const LOCK_KEY           = 'crypto_api_fetching';
+    private const SELECTED_COINS_KEY = 'crypto_selected_coins';
 
-    public function get_data() {
-        $data = get_transient($this->cache_key);
-        if ($data === false) {
-            $response = wp_remote_get($this->api_url, array('timeout' => 10));
-            if (is_wp_error($response)) {
-                // Try secondary API
-                $options = get_option('crypto_tooltip_settings');
-                $secondary_url = !empty($options['secondary_api_url']) ? $options['secondary_api_url'] : '';
-                if (!empty($secondary_url)) {
-                    $response = wp_remote_get($secondary_url, array('timeout' => 10));
-                    if (is_wp_error($response)) {
-                        // Try to get from localStorage cache for offline support
-                        if (isset($_COOKIE['crypto_api_offline_cache'])) {
-                            $cached_data = json_decode(stripslashes($_COOKIE['crypto_api_offline_cache']), true);
-                            if ($cached_data && isset($cached_data['timestamp']) && (time() - $cached_data['timestamp'] < 3600)) {
-                                return $cached_data['data'];
-                            }
-                        }
-                        return array('error' => 'Both primary and secondary API requests failed.');
-                    }
-                    $body = wp_remote_retrieve_body($response);
-                    if (empty($body)) {
-                        return array('error' => 'Empty secondary API response');
-                    }
-                    $json = json_decode($body, true);
-                    if (json_last_error() !== JSON_ERROR_NONE) {
-                        return array('error' => 'Invalid secondary API response');
-                    }
-                    // Normalize CoinGecko data to alternative.me format
-                    $data = $this->normalize_coingecko_data($json);
-                } else {
-                    return array('error' => 'API request failed: ' . $response->get_error_message());
-                }
-            } else {
-                $body = wp_remote_retrieve_body($response);
-                if (empty($body)) {
-                    return array('error' => 'Empty API response');
-                }
-                $json = json_decode($body, true);
-                if (json_last_error() !== JSON_ERROR_NONE || empty($json['data'])) {
-                    return array('error' => 'Invalid API response or data missing');
-                }
-                $data = $json['data'];
-            }
-            set_transient($this->cache_key, $data, $this->cache_ttl);
-        }
-        if (!is_array($data)) {
-            return array('error' => 'Cached data is invalid');
-        }
-        return $data;
+    private string $api_url;
+    private int $cache_ttl;
+
+    public function __construct(string $api_url = '', int $cache_ttl = 3600)
+    {
+        $this->api_url   = self::validate_api_url($api_url);
+        $this->cache_ttl = max(300, min(86400, $cache_ttl));
     }
 
     /**
-     * Normalize CoinGecko API data to alternative.me format
+     * Validate that custom API URLs use HTTPS and pass WordPress URL checks.
      */
-    private function normalize_coingecko_data($json) {
-        $normalized = array();
-        foreach ($json as $coin) {
-            $id = $coin['id'];
-            $normalized[$id] = array(
-                'id' => $coin['id'],
-                'name' => $coin['name'],
-                'symbol' => strtoupper($coin['symbol']),
-                'website_slug' => $coin['id'],
-                'rank' => $coin['market_cap_rank'],
-                'circulating_supply' => $coin['circulating_supply'],
-                'total_supply' => $coin['total_supply'],
-                'max_supply' => $coin['max_supply'],
-                'quotes' => array(
-                    'USD' => array(
-                        'price' => $coin['current_price'],
-                        'volume_24h' => $coin['total_volume'],
-                        'market_cap' => $coin['market_cap'],
-                        'percentage_change_1h' => $coin['price_change_percentage_1h_in_currency'] ?? null,
-                        'percentage_change_24h' => $coin['price_change_percentage_24h'],
-                        'percentage_change_7d' => $coin['price_change_percentage_7d_in_currency'] ?? null,
-                        'percent_change_1h' => $coin['price_change_percentage_1h_in_currency'] ?? null,
-                        'percent_change_24h' => $coin['price_change_percentage_24h'],
-                        'percent_change_7d' => $coin['price_change_percentage_7d_in_currency'] ?? null,
-                    )
-                ),
-                'last_updated' => strtotime($coin['last_updated'])
-            );
+    public static function validate_api_url(string $url): string
+    {
+        $trimmed = trim($url);
+        if ('' === $trimmed) {
+            return self::DEFAULT_API_URL;
         }
+
+        $parsed = wp_parse_url($trimmed);
+        if (
+            !is_array($parsed)
+            || empty($parsed['scheme'])
+            || strtolower($parsed['scheme']) !== 'https'
+            || !wp_http_validate_url($trimmed)
+        ) {
+            return self::DEFAULT_API_URL;
+        }
+
+        return $trimmed;
+    }
+
+    public static function init(): void
+    {
+        add_action('rest_api_init', [self::class, 'register_rest_routes']);
+    }
+
+    public static function register_rest_routes(): void
+    {
+        register_rest_route('crypto-tooltip/v1', '/data', [
+            'methods'             => WP_REST_Server::READABLE,
+            'callback'            => [self::class, 'rest_callback'],
+            'permission_callback' => '__return_true',
+        ]);
+    }
+
+    public static function rest_callback(WP_REST_Request $request): WP_REST_Response
+    {
+        $options = get_option('crypto_tooltip_settings', []);
+
+        if (empty($options['enabled'])) {
+            return new WP_REST_Response([
+                'success' => false,
+                'message' => 'Ticker is currently disabled.',
+            ], 403);
+        }
+
+        $cache_duration = (int) ($options['cache_duration'] ?? 3600);
+        $coins_desktop  = min(12, max(3, (int) ($options['coins_desktop'] ?? 6)));
+
+        $api   = new self((string) ($options['api_url'] ?? ''), $cache_duration);
+        $coins = $api->get_featured_and_random_coins($coins_desktop);
+
+        if (empty($coins) || isset($coins[0]['error'])) {
+            return new WP_REST_Response([
+                'success' => false,
+                'message' => 'Market data temporarily unavailable.',
+            ], 503, [
+                'Cache-Control' => 'no-cache, must-revalidate',
+            ]);
+        }
+
+        $edge_ttl = max(60, min(300, $cache_duration));
+
+        return new WP_REST_Response([
+            'success' => true,
+            'data'    => $coins,
+        ], 200, [
+            'Cache-Control' => 'public, max-age=' . $edge_ttl . ', s-maxage=' . $edge_ttl,
+        ]);
+    }
+
+    /**
+     * Clear all cached API and coin-selection transients without flushing unrelated object cache.
+     */
+    public static function clear_cache(): void
+    {
+        delete_transient(self::CACHE_KEY);
+        delete_transient(self::STALE_CACHE_KEY);
+        delete_transient(self::BACKOFF_KEY);
+        delete_transient(self::LOCK_KEY);
+        delete_transient(self::SELECTED_COINS_KEY);
+    }
+
+    /**
+     * Get compact symbol-indexed coin data from transient cache or upstream API.
+     *
+     * @return array<string, array{symbol: string, name: string, price: float, percent_change_24h: float}>|array{error: string}
+     */
+    public function get_data(): array
+    {
+        $cached = get_transient(self::CACHE_KEY);
+        if (is_array($cached) && !empty($cached) && !isset($cached['error'])) {
+            return $this->ensure_compact_map($cached);
+        }
+
+        // Prevent stampeding upstream when in error backoff or when another PHP worker is fetching.
+        if (get_transient(self::BACKOFF_KEY) || get_transient(self::LOCK_KEY)) {
+            $stale = get_transient(self::STALE_CACHE_KEY);
+            if (is_array($stale) && !empty($stale)) {
+                return $stale;
+            }
+            return ['error' => 'upstream_unavailable'];
+        }
+
+        set_transient(self::LOCK_KEY, 1, 15);
+
+        $response = wp_safe_remote_get($this->api_url, [
+            'timeout'     => 4,
+            'redirection' => 2,
+            'headers'     => [
+                'Accept' => 'application/json',
+            ],
+        ]);
+
+        if (is_wp_error($response)) {
+            return $this->handle_fetch_failure('API request failed: ' . $response->get_error_message());
+        }
+
+        $status_code = wp_remote_retrieve_response_code($response);
+        if ($status_code !== 200) {
+            return $this->handle_fetch_failure('Unexpected HTTP status: ' . $status_code);
+        }
+
+        $body = wp_remote_retrieve_body($response);
+        if ('' === $body) {
+            return $this->handle_fetch_failure('Empty API response');
+        }
+
+        $json = json_decode($body, true);
+        if (json_last_error() !== JSON_ERROR_NONE || empty($json['data']) || !is_array($json['data'])) {
+            return $this->handle_fetch_failure('Invalid API JSON payload');
+        }
+
+        $normalized = $this->normalize_raw_payload($json['data']);
+        if (empty($normalized)) {
+            return $this->handle_fetch_failure('No valid coins in payload');
+        }
+
+        set_transient(self::CACHE_KEY, $normalized, $this->cache_ttl);
+        set_transient(self::STALE_CACHE_KEY, $normalized, max(DAY_IN_SECONDS, $this->cache_ttl * 4));
+        delete_transient(self::LOCK_KEY);
+
         return $normalized;
     }
 
     /**
-     * Return BTC (if found) plus ($count - 1) random coins.
-     * Normalizes each coin to contain: symbol, name, price, percent_change_24h
+     * Get BTC + ETH as featured coins, then stable random others for the cache lifecycle.
+     *
+     * @param int $count Total coins to return.
+     * @return array<int, array{symbol?: string, name?: string, price?: float, percent_change_24h?: float, featured?: bool, error?: string}>
      */
-    public function get_btc_and_random_coins($count = 4) {
-        $data = $this->get_data();
-        if (isset($data['error'])) {
-            return array(array('error' => $data['error']));
-        }
-        $flat = array_values($data);
-        if (empty($flat)) {
-            return array(array('error' => 'no_data'));
+    public function get_featured_and_random_coins(int $count = 5): array
+    {
+        $count  = max(1, min(20, $count));
+        $lookup = $this->get_data();
+
+        if (isset($lookup['error'])) {
+            return [['error' => $lookup['error']]];
         }
 
-        $btc = null;
-        $others = array();
-        foreach ($flat as $coin) {
-            $symbol = isset($coin['symbol']) ? strtoupper($coin['symbol']) : '';
-            $name = isset($coin['name']) ? $coin['name'] : '';
-            if ($symbol === 'BTC') {
-                $btc = $coin;
-            } elseif (stripos($name, 'bitcoin') !== false && !$btc) {
-                $btc = $coin;
+        if (empty($lookup)) {
+            return [['error' => 'no_data']];
+        }
+
+        $btc            = $lookup['BTC'] ?? null;
+        $eth            = $lookup['ETH'] ?? null;
+        $featured_count = ($btc ? 1 : 0) + ($eth ? 1 : 0);
+        $take           = max(0, $count - $featured_count);
+
+        $selected_symbols = [];
+        if ($take > 0) {
+            $cached_selection = get_transient(self::SELECTED_COINS_KEY);
+            $valid_cached     = is_array($cached_selection)
+                && count($cached_selection) === $take
+                && count(array_intersect_key($lookup, array_flip($cached_selection))) === $take;
+
+            if ($valid_cached) {
+                $selected_symbols = $cached_selection;
             } else {
-                $others[] = $coin;
-            }
-        }
-
-        if (!$btc) {
-            $btc = reset($flat);
-            if ($btc) {
-                // remove the first from others if present
-                foreach ($others as $k => $c) {
-                    if (isset($c['symbol']) && $c['symbol'] === $btc['symbol']) {
-                        unset($others[$k]);
-                        break;
-                    }
+                $others = array_values(array_diff(array_keys($lookup), ['BTC', 'ETH']));
+                if (!empty($others)) {
+                    shuffle($others);
+                    $selected_symbols = array_slice($others, 0, $take);
+                    set_transient(self::SELECTED_COINS_KEY, $selected_symbols, $this->cache_ttl);
                 }
             }
         }
 
-        shuffle($others);
-        $take = max(0, intval($count) - ($btc ? 1 : 0));
-        $selected = array_slice($others, 0, $take);
-
-        $normalize = function ($c) {
-            $symbol = isset($c['symbol']) ? $c['symbol'] : '';
-            $name = isset($c['name']) ? $c['name'] : '';
-            $price = 0;
-            $pct = 0;
-            if (isset($c['quotes']['USD']['price'])) {
-                $price = floatval($c['quotes']['USD']['price']);
-            }
-            // API variants: percent_change_24h or percentage_change_24h
-            if (isset($c['quotes']['USD']['percent_change_24h'])) {
-                $pct = floatval($c['quotes']['USD']['percent_change_24h']);
-            } elseif (isset($c['quotes']['USD']['percentage_change_24h'])) {
-                $pct = floatval($c['quotes']['USD']['percentage_change_24h']);
-            }
-            return array(
-                'symbol' => $symbol,
-                'name' => $name,
-                'price' => $price,
-                'percent_change_24h' => $pct,
-            );
-        };
-
-        $result = array();
+        $result = [];
         if ($btc) {
-            $result[] = $normalize($btc);
+            $btc['featured'] = true;
+            $result[]        = $btc;
         }
-        foreach ($selected as $coin) {
-            $result[] = $normalize($coin);
+        if ($eth) {
+            $eth['featured'] = true;
+            $result[]        = $eth;
         }
+        foreach ($selected_symbols as $sym) {
+            if (isset($lookup[$sym])) {
+                $coin             = $lookup[$sym];
+                $coin['featured'] = false;
+                $result[]         = $coin;
+            }
+        }
+
         return $result;
     }
 
     /**
-     * Get detailed information for a specific coin by symbol
+     * Normalize raw alternative.me API response into a lightweight symbol-indexed map (~80% smaller).
+     *
+     * @param array<int|string, mixed> $raw_items
+     * @return array<string, array{symbol: string, name: string, price: float, percent_change_24h: float}>
      */
-    public function get_coin_details($symbol) {
-        $data = $this->get_data();
-        if (isset($data['error'])) {
-            return array('error' => $data['error']);
-        }
+    private function normalize_raw_payload(array $raw_items): array
+    {
+        $map = [];
 
-        $symbol = strtoupper($symbol);
-        foreach ($data as $coin) {
-            if (isset($coin['symbol']) && strtoupper($coin['symbol']) === $symbol) {
-                return $this->normalize_detailed_coin($coin);
+        foreach ($raw_items as $coin) {
+            if (!is_array($coin)) {
+                continue;
             }
+            $symbol = strtoupper(sanitize_text_field((string) ($coin['symbol'] ?? '')));
+            if ('' === $symbol) {
+                continue;
+            }
+
+            // Support already-normalized compact items or raw API items.
+            $price = isset($coin['quotes']['USD']['price'])
+                ? (float) $coin['quotes']['USD']['price']
+                : (float) ($coin['price'] ?? 0);
+
+            $change = isset($coin['quotes']['USD']['percent_change_24h'])
+                ? (float) $coin['quotes']['USD']['percent_change_24h']
+                : (float) ($coin['quotes']['USD']['percentage_change_24h'] ?? $coin['percent_change_24h'] ?? 0);
+
+            $map[$symbol] = [
+                'symbol'             => $symbol,
+                'name'               => sanitize_text_field((string) ($coin['name'] ?? $symbol)),
+                'price'              => $price,
+                'percent_change_24h' => $change,
+            ];
         }
 
-        return array('error' => 'Coin not found');
+        return $map;
     }
 
     /**
-     * Normalize a single coin with full detailed information
+     * Ensure legacy un-normalized cached transient entries from <= 2.2.0 are converted seamlessly.
+     *
+     * @param array<int|string, mixed> $cached
+     * @return array<string, array{symbol: string, name: string, price: float, percent_change_24h: float}>
      */
-    private function normalize_detailed_coin($coin) {
-        $symbol = isset($coin['symbol']) ? strtoupper($coin['symbol']) : '';
-        $name = isset($coin['name']) ? $coin['name'] : '';
-        $rank = isset($coin['rank']) ? intval($coin['rank']) : 0;
-
-        // Price data
-        $price = 0;
-        $market_cap = 0;
-        $volume_24h = 0;
-        $circulating_supply = 0;
-        $total_supply = 0;
-        $max_supply = 0;
-
-        if (isset($coin['quotes']['USD'])) {
-            $usd = $coin['quotes']['USD'];
-            $price = isset($usd['price']) ? floatval($usd['price']) : 0;
-            $market_cap = isset($usd['market_cap']) ? floatval($usd['market_cap']) : 0;
-            $volume_24h = isset($usd['volume_24h']) ? floatval($usd['volume_24h']) : 0;
+    private function ensure_compact_map(array $cached): array
+    {
+        $first = reset($cached);
+        if (is_array($first) && isset($first['price'], $first['percent_change_24h'], $first['symbol'])) {
+            return $cached;
         }
 
-        // Supply data
-        $circulating_supply = isset($coin['circulating_supply']) ? floatval($coin['circulating_supply']) : 0;
-        $total_supply = isset($coin['total_supply']) ? floatval($coin['total_supply']) : 0;
-        $max_supply = isset($coin['max_supply']) ? floatval($coin['max_supply']) : 0;
-
-        // Price changes
-        $change_1h = 0;
-        $change_24h = 0;
-        $change_7d = 0;
-
-        if (isset($coin['quotes']['USD'])) {
-            $usd = $coin['quotes']['USD'];
-            $change_1h = isset($usd['percent_change_1h']) ? floatval($usd['percent_change_1h']) : (isset($usd['percentage_change_1h']) ? floatval($usd['percentage_change_1h']) : 0);
-            $change_24h = isset($usd['percent_change_24h']) ? floatval($usd['percent_change_24h']) : (isset($usd['percentage_change_24h']) ? floatval($usd['percentage_change_24h']) : 0);
-            $change_7d = isset($usd['percent_change_7d']) ? floatval($usd['percent_change_7d']) : (isset($usd['percentage_change_7d']) ? floatval($usd['percentage_change_7d']) : 0);
+        $compact = $this->normalize_raw_payload($cached);
+        if (!empty($compact)) {
+            set_transient(self::CACHE_KEY, $compact, $this->cache_ttl);
+            set_transient(self::STALE_CACHE_KEY, $compact, max(DAY_IN_SECONDS, $this->cache_ttl * 4));
         }
 
-        $last_updated = isset($coin['last_updated']) ? intval($coin['last_updated']) : time();
+        return $compact;
+    }
 
-        return array(
-            'symbol' => $symbol,
-            'name' => $name,
-            'rank' => $rank,
-            'price' => $price,
-            'market_cap' => $market_cap,
-            'volume_24h' => $volume_24h,
-            'circulating_supply' => $circulating_supply,
-            'total_supply' => $total_supply,
-            'max_supply' => $max_supply,
-            'change_1h' => $change_1h,
-            'change_24h' => $change_24h,
-            'change_7d' => $change_7d,
-            'last_updated' => $last_updated,
-        );
+    /**
+     * Record internal debug log, set short backoff, and serve stale data if available.
+     *
+     * @return array<string, array{symbol: string, name: string, price: float, percent_change_24h: float}>|array{error: string}
+     */
+    private function handle_fetch_failure(string $internal_reason): array
+    {
+        delete_transient(self::LOCK_KEY);
+        set_transient(self::BACKOFF_KEY, 1, 120);
+
+        if (defined('WP_DEBUG') && WP_DEBUG) {
+            error_log('[CryptoTooltip] ' . $internal_reason);
+        }
+
+        $stale = get_transient(self::STALE_CACHE_KEY);
+        if (is_array($stale) && !empty($stale)) {
+            return $stale;
+        }
+
+        return ['error' => 'upstream_unavailable'];
     }
 }
+
+// Initialize REST API route logic.
+Crypto_API::init();

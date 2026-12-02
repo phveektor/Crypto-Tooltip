@@ -1,107 +1,108 @@
 <?php
-class Crypto_Display {
-    private $api;
-    private $options;
+/**
+ * Crypto Display Handler
+ *
+ * @package Crypto_Tooltip
+ */
 
-    public function __construct($api = null, $options = array()) {
-        $this->api = $api;
+declare(strict_types=1);
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+/**
+ * Class Crypto_Display
+ * Renders cryptocurrency bubbles HTML cleanly without wpautop newline artifacts.
+ */
+class Crypto_Display
+{
+    private const ALLOWED_STYLES = ['message', 'water', 'glass', 'fancy'];
+
+    private array $options;
+
+    public function __construct(?Crypto_API $api = null, array $options = [])
+    {
         $this->options = $options;
     }
 
     /**
-     * Render just the bubble container HTML from a coins array.
-     * This is reused by AJAX and the content renderer to avoid duplication.
+     * Format coin price cleanly without zero-truncating sub-cent tokens (e.g., SHIB/PEPE).
      */
-    public function render_bubble_container($coins) {
-        $options = $this->options;
-        $style = !empty($options['style']) ? esc_attr($options['style']) : 'message';
-        $color = !empty($options['color']) ? esc_attr($options['color']) : '#222222';
-
-        // Detect theme for better width handling
-        $theme_classes = '';
-        $current_theme = wp_get_theme();
-        if (strpos($current_theme->get('Name'), 'Newsmag') !== false || strpos($current_theme->get_stylesheet(), 'newsmag') !== false) {
-            $theme_classes = 'crypto-theme-newsmag';
+    public static function format_price(float $price): string
+    {
+        if ($price <= 0.0) {
+            return '0.00';
+        }
+        if ($price >= 1.0) {
+            return number_format($price, 2);
+        }
+        if ($price >= 0.01) {
+            return number_format($price, 4);
         }
 
-        $bubble_html = '<div class="crypto-bubble-container ' . $theme_classes . '">';
+        return rtrim(rtrim(number_format($price, 6), '0'), '.');
+    }
+
+    /**
+     * Render the bubble container HTML.
+     * Kept single-line per bubble so WordPress wpautop() never injects <br /> tags.
+     *
+     * @param array<int, array<string, mixed>> $coins Coin data array.
+     * @param int                              $mobile_count Number of coins to show on mobile.
+     * @return string
+     */
+    public function render(array $coins, int $mobile_count = 3): string
+    {
+        $raw_style = (string) ($this->options['style'] ?? 'message');
+        $style     = in_array($raw_style, self::ALLOWED_STYLES, true) ? $raw_style : 'message';
+
+        $html  = '<div class="crypto-tooltip-wrapper">';
+        $html .= '<div class="crypto-bubble-container crypto-style-' . esc_attr($style) . '" role="region" aria-label="' . esc_attr__('Live cryptocurrency prices', 'crypto-tooltip') . '">';
+
+        $index = 0;
         foreach ($coins as $coin) {
-            if (isset($coin['error'])) continue;
-            $change = isset($coin['percent_change_24h']) ? floatval($coin['percent_change_24h']) : 0;
-            $change_class = $change >= 0 ? 'positive' : 'negative';
-            $price = isset($coin['price']) ? $coin['price'] : 0;
-            $price_formatted = '$' . number_format($price, 2);
-            if ($price >= 1000000) {
-                $price_formatted = '$' . number_format($price / 1000000, 1) . 'M';
-            } elseif ($price >= 1000) {
-                $price_formatted = '$' . number_format($price / 1000, 1) . 'K';
+            if (!is_array($coin) || isset($coin['error'])) {
+                continue;
             }
-            $tooltip_text = (isset($coin['name']) ? $coin['name'] : '') . ' - $' . number_format($price, 2) . ' (' . number_format($change, 2) . '% 24h)';
-            $bubble_html .= '<div class="crypto-bubble-container crypto-style-' . $style . '" role="button" tabindex="0" data-tooltip="' . esc_attr($tooltip_text) . '">';
-            $bubble_html .= '<div class="crypto-bubble">';
-            $bubble_html .= '<span class="crypto-symbol">' . esc_html(isset($coin['symbol']) ? $coin['symbol'] : '') . '</span>';
-            $bubble_html .= '<span class="crypto-price">' . $price_formatted . '</span>';
-            $bubble_html .= '<span class="crypto-change ' . $change_class . '">' . number_format($change, 2) . '%</span>';
-            $bubble_html .= '</div>';
-            $bubble_html .= '</div>';
-        }
-        $bubble_html .= '</div>';
-        return $bubble_html;
-    }
 
-    // No client-side insertion fallbacks: insert server-side when thumbnail HTML is rendered.
-    public function add_crypto_tooltip($content) {
-        return $content;
-    }
+            $symbol       = (string) ($coin['symbol'] ?? '');
+            $name         = (string) ($coin['name'] ?? $symbol);
+            $price        = (float) ($coin['price'] ?? 0);
+            $change       = (float) ($coin['percent_change_24h'] ?? 0);
+            $change_class = $change >= 0 ? 'positive' : 'negative';
+            $change_text  = ($change >= 0 ? '+' : '') . number_format($change, 2) . '%';
+            $featured     = !empty($coin['featured']) ? ' featured' : '';
+            $mob_hidden   = ($index >= $mobile_count) ? ' mobile-hidden' : '';
 
-    /**
-     * Hook into post_thumbnail_html to insert the bubble HTML before the featured image markup.
-     * This is a server-side insertion and requires the theme to use the_post_thumbnail() or get_the_post_thumbnail().
-     */
-    public function insert_before_thumbnail($html, $post_id = null, $post_thumbnail_id = null, $size = null, $attr = null) {
-        if (!is_singular('post')) {
-            return $html;
-        }
-        $options = $this->options ?: get_option('crypto_tooltip_settings', array());
-        if (empty($options['enabled'])) {
-            return $html;
-        }
-        if (!crypto_tooltip_check_categories($options)) {
-            return $html;
-        }
-        $count = !empty($options['coins_count']) ? intval($options['coins_count']) : 4;
-        // Use injected API if present, otherwise create one from options
-        if ($this->api instanceof Crypto_API) {
-            $api = $this->api;
-        } else {
-            $api = new Crypto_API(!empty($options['api_url']) ? $options['api_url'] : '', !empty($options['cache_duration']) ? intval($options['cache_duration']) : 3600);
-        }
-        $coins = $api->get_btc_and_random_coins($count);
-        if (empty($coins) || isset($coins[0]['error'])) {
-            return $html;
-        }
-        $bubble_html = $this->render_bubble_container($coins);
-        return $bubble_html . $html;
-    }
+            $tooltip = sprintf(
+                '%s - $%s (%s 24h)',
+                $name,
+                self::format_price($price),
+                $change_text
+            );
 
-    /**
-     * Modify the post content based on position: prepend for above_post, append for below_title
-     */
-    public function modify_content($content) {
-        if (!is_singular('post')) return $content;
-        $options = $this->options ?: get_option('crypto_tooltip_settings', array());
-        if (empty($options['enabled'])) return $content;
-        if (empty($options['position']) || !in_array($options['position'], array('above_post', 'below_title'))) return $content;
-        if (!crypto_tooltip_check_categories($options)) return $content;
-        $count = !empty($options['coins_count']) ? intval($options['coins_count']) : 4;
-        $api = $this->api instanceof Crypto_API ? $this->api : Crypto_API::get_instance(!empty($options['api_url']) ? $options['api_url'] : '', !empty($options['cache_duration']) ? intval($options['cache_duration']) : 3600);
-        $coins = $api->get_btc_and_random_coins($count);
-        if (empty($coins) || isset($coins[0]['error'])) return $content;
-        $bubble_html = $this->render_bubble_container($coins);
-        if ($options['position'] === 'below_title') {
-            return $content . $bubble_html;
-        } else {
-            return $bubble_html . $content;
+            $aria_label = sprintf(
+                '%s price $%s, 24 hour change %s',
+                $name,
+                self::format_price($price),
+                $change_text
+            );
+
+            $html .= '<div class="crypto-bubble' . $featured . $mob_hidden . '"'
+                . ' role="button" tabindex="0" aria-expanded="false"'
+                . ' aria-label="' . esc_attr($aria_label) . '"'
+                . ' data-tooltip="' . esc_attr($tooltip) . '"'
+                . ' data-symbol="' . esc_attr($symbol) . '">'
+                . '<span class="crypto-symbol">' . esc_html($symbol) . '</span>'
+                . '<span class="crypto-change ' . $change_class . '">' . esc_html($change_text) . '</span>'
+                . '</div>';
+
+            $index++;
         }
+
+        $html .= '</div></div>';
+
+        return $index > 0 ? $html : '';
     }
 }

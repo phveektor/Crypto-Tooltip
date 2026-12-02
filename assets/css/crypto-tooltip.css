@@ -1,477 +1,407 @@
-/* Crypto Tooltip Bubbles (horizontal, one coin per container) */
+/**
+ * Crypto Tooltip Styles - High-Performance Responsive Marquee & Tooltips
+ *
+ * @package Crypto_Tooltip
+ */
+
+/* ============================================================
+   CSS Custom Properties
+   ============================================================ */
+:root {
+    --crypto-color: #3b82f6;
+    --crypto-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    --crypto-bubble-bg: rgba(15, 23, 42, 0.04);
+    --crypto-bubble-bg-hover: rgba(15, 23, 42, 0.09);
+    --crypto-bubble-border: rgba(15, 23, 42, 0.14);
+    --crypto-tooltip-bg: rgba(10, 12, 20, 0.97);
+    --crypto-positive: #16a34a;
+    --crypto-negative: #dc2626;
+    --crypto-gold: rgba(217, 119, 6, 0.75);
+    --crypto-gold-glow: rgba(251, 191, 36, 0.22);
+    --crypto-marquee-duration: 30s;
+}
+
+/* ============================================================
+   Wrapper & Marquee Container
+   ============================================================ */
+.crypto-tooltip-wrapper {
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    min-height: 46px;
+    /* Extra top clearance prevents mask-image/clip from cutting off upward hover tooltips */
+    margin: -26px 0 14px;
+    padding: 0;
+    overflow-x: clip;
+    overflow-y: visible;
+    pointer-events: none;
+    contain: layout style;
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 5%, #000 95%, transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0%, #000 5%, #000 95%, transparent 100%);
+}
+
+@keyframes crypto-marquee {
+    0%   { transform: translate3d(0, 0, 0); }
+    100% { transform: translate3d(-50%, 0, 0); }
+}
+
 .crypto-bubble-container {
-    --crypto-color: #222222;
     display: flex;
-    flex-wrap: nowrap; /* keep bubbles on a single horizontal row */
-    gap: 16px;
-    justify-content: center;
-    align-items: flex-start;
-    margin: 16px auto;
-    position: relative;
-    padding: 8px 4px;
-    max-width: 100%;
-    box-sizing: border-box;
-}
-
-/* Individual coin bubble containers with styles */
-.crypto-bubble-container.crypto-style-message,
-.crypto-bubble-container.crypto-style-water,
-.crypto-bubble-container.crypto-style-glass,
-.crypto-bubble-container.crypto-style-fancy {
-    background: rgba(255, 255, 255, 0.02); /* very transparent */
-    color: inherit; /* keep site's original font color */
-    min-width: 78px;
-    max-width: 140px;
-    border-radius: 14px;
-    padding: 10px 14px;
-    font-size: 14px;
-    font-weight: 600;
-    display: flex;
-    flex-direction: column; /* symbol above, percent below */
+    flex-wrap: nowrap;
+    gap: 10px;
     align-items: center;
-    gap: 6px;
+    padding: 40px 0 10px;
+    width: max-content;
+    pointer-events: auto;
+}
+
+.crypto-bubble-clone-set {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    gap: 10px;
+    align-items: center;
+}
+
+@media (min-width: 769px) {
+    .crypto-bubble-container.crypto-marquee-ready {
+        animation: crypto-marquee var(--crypto-marquee-duration, 30s) linear infinite;
+        will-change: transform;
+    }
+
+    .crypto-bubble-container.crypto-marquee-ready:hover,
+    .crypto-bubble-container.crypto-marquee-ready:focus-within {
+        animation-play-state: paused;
+    }
+}
+
+/* ============================================================
+   Pill Bubble
+   ============================================================ */
+.crypto-bubble {
+    background: var(--crypto-bubble-bg);
+    color: inherit;
+    border-radius: 50px;
+    padding: 7px 16px;
+    font-family: var(--crypto-font);
+    font-size: 13px;
+    font-weight: 600;
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
     cursor: pointer;
-    transition: transform 0.28s cubic-bezier(.2,.8,.2,1), box-shadow 0.28s;
     position: relative;
-    border: 1px solid var(--crypto-color);
-    backdrop-filter: blur(6px) saturate(120%);
-    box-shadow: 0 6px 18px rgba(0,0,0,0.08);
-    flex: 0 1 auto; /* allow shrinking */
-}
-
-.crypto-bubble-container.crypto-style-message:hover,
-.crypto-bubble-container.crypto-style-water:hover,
-.crypto-bubble-container.crypto-style-glass:hover,
-.crypto-bubble-container.crypto-style-fancy:hover,
-.crypto-bubble-container.crypto-style-message.active,
-.crypto-bubble-container.crypto-style-water.active,
-.crypto-bubble-container.crypto-style-glass.active,
-.crypto-bubble-container.crypto-style-fancy.active {
-    transform: translateY(-6px) scale(1.04);
-    box-shadow: 0 12px 30px rgba(0,0,0,0.12);
-}
-
-.crypto-bubble-container.active {
-    transform: translateY(-6px) scale(1.04);
-    box-shadow: 0 12px 30px rgba(0,0,0,0.12);
-    background: rgba(255, 255, 255, 0.15);
-}
-.crypto-symbol {
-    font-size: 18px;
-    line-height: 1;
-    letter-spacing: 0.5px;
-}
-.crypto-price {
-    font-size: 14px;
-    line-height: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    border: 1px solid var(--crypto-bubble-border);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+    transition: transform 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+    flex-shrink: 0;
     white-space: nowrap;
-    max-width: 100%;
+    user-select: none;
+    touch-action: manipulation;
 }
-.crypto-change {
+
+.crypto-bubble:hover,
+.crypto-bubble:focus-visible,
+.crypto-bubble.tooltip-active {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    background: var(--crypto-bubble-bg-hover);
+    border-color: rgba(15, 23, 42, 0.28);
+    outline: none;
+    z-index: 10;
+}
+
+/* ============================================================
+   Featured Coins (BTC / ETH) — Zero-Repaint Gold Accent
+   ============================================================ */
+.crypto-bubble.featured {
+    border-color: var(--crypto-gold);
+    background: rgba(251, 191, 36, 0.1);
+    box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.18), 0 1px 4px rgba(0, 0, 0, 0.06);
+}
+
+.crypto-bubble.featured:hover,
+.crypto-bubble.featured:focus-visible,
+.crypto-bubble.featured.tooltip-active {
+    box-shadow: 0 4px 14px var(--crypto-gold-glow);
+    border-color: rgba(217, 119, 6, 0.95);
+}
+
+/* ============================================================
+   Tick Flash (live price updated — GPU opacity/transform)
+   ============================================================ */
+@keyframes crypto-tick-flash {
+    0%   { opacity: 0.65; transform: scale(1.03); }
+    100% { opacity: 1; transform: scale(1); }
+}
+
+.crypto-bubble.tick-up,
+.crypto-bubble.tick-down {
+    animation: crypto-tick-flash 0.5s ease-out;
+}
+
+.crypto-bubble.tick-up {
+    border-color: var(--crypto-positive);
+}
+
+.crypto-bubble.tick-down {
+    border-color: var(--crypto-negative);
+}
+
+/* ============================================================
+   Text Elements
+   ============================================================ */
+.crypto-symbol {
     font-size: 13px;
     font-weight: 700;
-    line-height: 1;
+    line-height: 1.1;
+    letter-spacing: 0.3px;
 }
-.crypto-change.positive {
-    color: #37b24d; /* green */
+
+.crypto-change {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.1;
+    transition: color 0.25s ease;
 }
-.crypto-change.negative {
-    color: #e03131; /* red */
-}
-/* Tooltip */
-.crypto-bubble-container.crypto-style-message::after,
-.crypto-bubble-container.crypto-style-water::after,
-.crypto-bubble-container.crypto-style-glass::after,
-.crypto-bubble-container.crypto-style-fancy::after {
+
+.crypto-change.positive { color: var(--crypto-positive); }
+.crypto-change.negative { color: var(--crypto-negative); }
+
+/* ============================================================
+   CSS Tooltip (desktop hover/focus + mobile tap)
+   ============================================================ */
+.crypto-bubble::after {
     content: attr(data-tooltip);
     position: absolute;
-    bottom: 100%;
+    bottom: calc(100% + 8px);
     left: 50%;
-    transform: translateX(-50%) translateY(-8px);
-    background: rgba(20,20,20,0.92);
-    color: #fff;
-    padding: 8px 12px;
-    border-radius: 8px;
-    font-size: 12px;
+    transform: translateX(calc(-50% + var(--crypto-tt-shift, 0px))) translateY(4px) scale(0.96);
+    background: var(--crypto-tooltip-bg);
+    color: #f8fafc;
+    padding: 6px 11px;
+    border-radius: 7px;
+    font-family: var(--crypto-font);
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.3;
     white-space: nowrap;
     opacity: 0;
     visibility: hidden;
-    transition: opacity 0.18s ease, transform 0.18s ease;
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s linear 0.16s;
     pointer-events: none;
-    z-index: 1000;
-    backdrop-filter: blur(6px);
+    z-index: 9999;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    letter-spacing: 0.15px;
 }
 
-.crypto-bubble-container.crypto-style-message:hover::after,
-.crypto-bubble-container.crypto-style-water:hover::after,
-.crypto-bubble-container.crypto-style-glass:hover::after,
-.crypto-bubble-container.crypto-style-fancy:hover::after {
-    opacity: 1;
-    visibility: visible;
-    transform: translateX(-50%) translateY(-12px);
-}
-/* Mobile tooltip popup (for tap behavior) */
-.crypto-tooltip-popup {
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    background: rgba(20,20,20,0.92);
-    color: #fff;
-    padding: 8px 12px;
-    border-radius: 8px;
-    font-size: 12px;
-    white-space: nowrap;
-    display: none;
-    z-index: 1000;
-    margin-bottom: 6px;
-    backdrop-filter: blur(6px);
-}
-
-/* Mobile responsive */
-@media (max-width: 768px) {
-    .crypto-bubble-container {
-        gap: 12px;
-        justify-content: flex-start; /* allow natural left-to-right flow with scroll */
-        padding-left: 12px;
-    }
-    .crypto-bubble-container.crypto-style-message,
-    .crypto-bubble-container.crypto-style-water,
-    .crypto-bubble-container.crypto-style-glass,
-    .crypto-bubble-container.crypto-style-fancy {
-        padding: 8px 12px;
-        font-size: 13px;
-        min-width: 72px;
-    }
-    .crypto-symbol {
-        font-size: 16px;
-    }
-    .crypto-change {
-        font-size: 11px;
-    }
-}
-
-/* Style variations */
-.crypto-bubble-container.crypto-style-message {
-    /* Default message style with subtle background */
-    background: linear-gradient(135deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02));
-    border: 1px solid rgba(0,0,0,0.1);
-}
-.crypto-bubble-container.crypto-style-water {
-    background: linear-gradient(45deg, rgba(0,150,255,0.15), rgba(0,255,150,0.15));
-    border: 2px solid rgba(0,200,255,0.4);
-    box-shadow: 0 4px 15px rgba(0,200,255,0.2);
-}
-.crypto-bubble-container.crypto-style-glass {
-    backdrop-filter: blur(12px) saturate(150%);
-    background: rgba(255,255,255,0.1);
-    border: 1px solid rgba(255,255,255,0.2);
-    box-shadow: 0 8px 25px rgba(0,0,0,0.1);
-}
-.crypto-bubble-container.crypto-style-fancy {
-    background: linear-gradient(135deg, rgba(255,215,0,0.1), rgba(255,165,0,0.1));
-    border: 2px solid rgba(255,215,0,0.5);
-    box-shadow: 0 8px 25px rgba(255,215,0,0.2);
-    position: relative;
-}
-.crypto-style-fancy::before {
+.crypto-bubble::before {
     content: '';
     position: absolute;
-    top: -2px;
-    left: -2px;
-    right: -2px;
-    bottom: -2px;
-    background: linear-gradient(45deg, #ffd700, #ffa500, #ff6b35, #ffd700);
-    border-radius: 16px;
-    z-index: -1;
-    opacity: 0.6;
-    animation: fancyGlow 3s ease-in-out infinite alternate;
+    bottom: calc(100% + 3px);
+    left: 50%;
+    transform: translateX(-50%) translateY(4px);
+    border: 5px solid transparent;
+    border-top-color: var(--crypto-tooltip-bg);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s linear 0.16s;
+    pointer-events: none;
+    z-index: 9999;
 }
 
-@keyframes fancyGlow {
-    0% { opacity: 0.4; transform: scale(1); }
-    100% { opacity: 0.8; transform: scale(1.02); }
-}
-/* Responsive width constraints for different themes */
-@media (min-width: 1200px) {
-    .crypto-bubble-container {
-        max-width: 1140px; /* Common theme container width */
-    }
-}
-@media (min-width: 992px) and (max-width: 1199px) {
-    .crypto-bubble-container {
-        max-width: 960px;
-    }
-}
-@media (min-width: 768px) and (max-width: 991px) {
-    .crypto-bubble-container {
-        max-width: 720px;
-    }
-}
-@media (max-width: 767px) {
-    .crypto-bubble-container {
-        max-width: 100%;
-        justify-content: flex-start;
-        padding-left: 16px;
-        gap: 12px;
-    }
-    .crypto-bubble-container.crypto-style-message,
-    .crypto-bubble-container.crypto-style-water,
-    .crypto-bubble-container.crypto-style-glass,
-    .crypto-bubble-container.crypto-style-fancy {
-        min-width: 70px;
-        max-width: 120px;
-        padding: 8px 10px;
-        font-size: 12px;
-    }
-    .crypto-symbol {
-        font-size: 16px;
-    }
-    .crypto-change {
-        font-size: 11px;
-    }
-}
-@media (min-width: 1025px) {
-    .crypto-bubble-container.crypto-style-message,
-    .crypto-bubble-container.crypto-style-water,
-    .crypto-bubble-container.crypto-style-glass,
-    .crypto-bubble-container.crypto-style-fancy {
-        min-width: 120px;
-        max-width: 160px;
-    }
+.crypto-bubble:hover::after,
+.crypto-bubble:hover::before,
+.crypto-bubble:focus-visible::after,
+.crypto-bubble:focus-visible::before,
+.crypto-bubble.tooltip-active::after,
+.crypto-bubble.tooltip-active::before {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s;
 }
 
-/* Specific fixes for popular themes */
-.td-container .crypto-bubble-container,
-.td-main-content .crypto-bubble-container,
-.newsmag-container .crypto-bubble-container {
-    max-width: 100% !important;
-    margin-left: auto;
-    margin-right: auto;
+.crypto-bubble:hover::after,
+.crypto-bubble:focus-visible::after,
+.crypto-bubble.tooltip-active::after {
+    transform: translateX(calc(-50% + var(--crypto-tt-shift, 0px))) translateY(0) scale(1);
 }
 
-/* TagDiv Newsmag specific fixes */
-body.td-animation-stack-type0 .crypto-bubble-container,
-body.td-animation-stack-type1 .crypto-bubble-container,
-body.td-animation-stack-type2 .crypto-bubble-container,
-.crypto-theme-newsmag {
-    max-width: 1068px; /* Newsmag's content width */
-    margin: 16px auto;
+.crypto-bubble:hover::before,
+.crypto-bubble:focus-visible::before,
+.crypto-bubble.tooltip-active::before {
+    transform: translateX(-50%) translateY(0);
 }
 
-/* Modal Styles */
-.crypto-modal {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 10000;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.crypto-modal-overlay {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: rgba(0, 0, 0, 0.7);
-    backdrop-filter: blur(4px);
-}
-
-.crypto-modal-content {
-    position: relative;
-    background: #fff;
-    border-radius: 12px;
-    padding: 24px;
-    max-width: 500px;
-    width: 90%;
-    max-height: 90vh;
-    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
-    animation: modalSlideIn 0.3s ease-out;
-}
-
-@keyframes modalSlideIn {
-    from {
-        opacity: 0;
-        transform: translateY(-20px) scale(0.95);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-}
-
-.crypto-modal-close {
-    position: absolute;
-    top: 12px;
-    right: 16px;
-    background: none;
-    border: none;
-    font-size: 28px;
-    cursor: pointer;
-    color: #666;
-    line-height: 1;
-    padding: 0;
-    width: 32px;
-    height: 32px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 50%;
-    transition: background-color 0.2s;
-}
-
-.crypto-modal-close:hover {
-    background-color: #f0f0f0;
-    color: #333;
-}
-
-.crypto-modal-loading {
-    text-align: center;
-    padding: 40px 20px;
-}
-
-.crypto-spinner {
-    width: 40px;
-    height: 40px;
-    border: 4px solid #f3f3f3;
-    border-top: 4px solid #3498db;
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-    margin: 0 auto 16px;
-}
-
-@keyframes spin {
-    0% { transform: rotate(0deg); }
-    100% { transform: rotate(360deg); }
-}
-
-.crypto-modal-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 20px;
-    padding-bottom: 16px;
-    border-bottom: 1px solid #eee;
-}
-
-.crypto-coin-title {
-    margin: 0;
-    font-size: 24px;
-    font-weight: 600;
-    color: #333;
-}
-
-.crypto-coin-name {
-    margin-right: 8px;
-}
-
-.crypto-coin-symbol {
-    color: #666;
-    font-weight: 400;
-}
-
-.crypto-coin-rank {
-    background: #f8f9fa;
-    padding: 4px 12px;
-    border-radius: 16px;
-    font-size: 14px;
-    font-weight: 500;
-    color: #666;
-}
-
-.crypto-price-section {
-    margin-bottom: 24px;
-}
-
-.crypto-current-price {
-    font-size: 32px;
-    font-weight: 700;
-    color: #333;
-    margin-bottom: 8px;
-}
-
-.crypto-price-changes {
-    display: flex;
-    gap: 16px;
-}
-
-.crypto-price-changes span {
-    font-size: 14px;
-    font-weight: 500;
-}
-
-.crypto-change-1h .value { color: #666; }
-.crypto-change-24h .value { color: #666; }
-.crypto-change-7d .value { color: #666; }
-
-.crypto-change-1h.positive .value { color: #37b24d; }
-.crypto-change-24h.positive .value { color: #37b24d; }
-.crypto-change-7d.positive .value { color: #37b24d; }
-
-.crypto-change-1h.negative .value { color: #e03131; }
-.crypto-change-24h.negative .value { color: #e03131; }
-.crypto-change-7d.negative .value { color: #e03131; }
-
-.crypto-stats-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-    margin-bottom: 20px;
-}
-
-.crypto-stat-item {
-    background: #f8f9fa;
-    padding: 12px;
-    border-radius: 8px;
-}
-
-.crypto-stat-label {
-    font-size: 12px;
-    color: #666;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-bottom: 4px;
-}
-
-.crypto-stat-value {
-    font-size: 16px;
-    font-weight: 600;
-    color: #333;
-}
-
-.crypto-last-updated {
-    text-align: center;
-    font-size: 12px;
-    color: #999;
-    margin-top: 16px;
-}
-
-/* Mobile modal adjustments */
+/* ============================================================
+   Mobile: Static Compact Grid (no marquee, no compositor overhead)
+   ============================================================ */
 @media (max-width: 768px) {
-    .crypto-modal-content {
-        padding: 16px;
-        margin: 16px;
-        max-height: calc(100vh - 32px);
+    .crypto-tooltip-wrapper {
+        -webkit-mask-image: none;
+        mask-image: none;
+        overflow: visible;
+        margin: 12px 0;
+        min-height: 44px;
+        pointer-events: auto;
     }
 
-    .crypto-current-price {
-        font-size: 28px;
-    }
-
-    .crypto-price-changes {
-        flex-direction: column;
+    .crypto-bubble-container {
+        width: 100%;
+        flex-wrap: wrap;
+        justify-content: center;
         gap: 8px;
+        animation: none !important;
+        will-change: auto !important;
+        padding: 6px 4px;
     }
 
-    .crypto-stats-grid {
-        grid-template-columns: 1fr;
-        gap: 12px;
+    .crypto-bubble-clone-set {
+        display: none;
     }
+
+    .crypto-bubble {
+        padding: 6px 13px;
+        font-size: 12px;
+        gap: 6px;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+    }
+
+    .crypto-symbol { font-size: 12px; }
+    .crypto-change { font-size: 11px; }
+
+    .crypto-bubble::after {
+        bottom: auto;
+        top: calc(100% + 8px);
+        font-size: 11px;
+        padding: 6px 10px;
+        transform: translateX(calc(-50% + var(--crypto-tt-shift, 0px))) translateY(-4px) scale(0.96);
+    }
+
+    .crypto-bubble::before {
+        bottom: auto;
+        top: calc(100% + 3px);
+        border-top-color: transparent;
+        border-bottom-color: var(--crypto-tooltip-bg);
+        transform: translateX(-50%) translateY(-4px);
+    }
+
+    .crypto-bubble:hover::after,
+    .crypto-bubble.tooltip-active::after,
+    .crypto-bubble:focus-visible::after {
+        transform: translateX(calc(-50% + var(--crypto-tt-shift, 0px))) translateY(0) scale(1);
+    }
+
+    .crypto-bubble:hover::before,
+    .crypto-bubble.tooltip-active::before,
+    .crypto-bubble:focus-visible::before {
+        transform: translateX(-50%) translateY(0);
+    }
+}
+
+/* Suppress sticky :hover tooltip on touch-primary devices; tap toggles .tooltip-active */
+@media (max-width: 768px) and (hover: none) {
+    .crypto-bubble:hover::after,
+    .crypto-bubble:hover::before {
+        opacity: 0;
+        visibility: hidden;
+    }
+    .crypto-bubble.tooltip-active::after,
+    .crypto-bubble.tooltip-active::before {
+        opacity: 1;
+        visibility: visible;
+    }
+}
+
+/* ============================================================
+   Mobile visibility: hide extra coins via server-rendered class
+   ============================================================ */
+.crypto-bubble.mobile-hidden {
+    display: none;
+}
+
+@media (min-width: 769px) {
+    .crypto-bubble.mobile-hidden {
+        display: inline-flex;
+    }
+}
+
+/* ============================================================
+   Reduced Motion
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+    .crypto-bubble-container {
+        animation: none !important;
+        will-change: auto !important;
+    }
+    .crypto-bubble,
+    .crypto-bubble.featured,
+    .crypto-bubble.tick-up,
+    .crypto-bubble.tick-down {
+        transition: none !important;
+        animation: none !important;
+    }
+}
+
+/* ============================================================
+   Style Variations
+   ============================================================ */
+.crypto-style-message .crypto-bubble {
+    border-color: var(--crypto-color);
+}
+.crypto-style-message .crypto-bubble.featured {
+    border-color: var(--crypto-gold);
+}
+
+.crypto-style-water .crypto-bubble {
+    background: linear-gradient(135deg, rgba(0, 150, 255, 0.1), rgba(0, 210, 150, 0.08));
+    border-color: rgba(0, 175, 225, 0.38);
+}
+
+@media (min-width: 769px) {
+    .crypto-style-glass .crypto-bubble {
+        backdrop-filter: blur(8px) saturate(150%);
+        -webkit-backdrop-filter: blur(8px) saturate(150%);
+    }
+}
+.crypto-style-glass .crypto-bubble {
+    background: rgba(255, 255, 255, 0.14);
+    border-color: rgba(148, 163, 184, 0.32);
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.crypto-style-fancy .crypto-bubble {
+    background: linear-gradient(135deg, rgba(251, 191, 36, 0.1), rgba(168, 85, 247, 0.07));
+    border: 1.5px solid rgba(217, 119, 6, 0.45);
+    box-shadow: 0 2px 10px rgba(251, 191, 36, 0.1);
+}
+.crypto-style-fancy .crypto-bubble.featured {
+    border-color: rgba(217, 119, 6, 0.9);
+}
+
+/* ── Crypto Disclaimer ─────────────────────────────────── */
+.crypto-disclaimer {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 28px 0 8px;
+    padding: 12px 16px;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: #475569;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-left: 3px solid #cbd5e1;
+    border-radius: 6px;
+    font-style: italic;
+}
+
+.crypto-disclaimer-icon {
+    flex-shrink: 0;
+    font-style: normal;
+    font-size: 14px;
+    color: #64748b;
+    margin-top: 1px;
 }

@@ -1,332 +1,360 @@
-// Crypto Tooltip JS
-(function($){
-    var touchStartX = 0;
-    var touchStartY = 0;
-    var touchEndX = 0;
-    var touchEndY = 0;
+/**
+ * Crypto Tooltip - Vanilla JS (No jQuery)
+ * Lightweight marquee setup, passive mobile/keyboard tooltips, and visibility-aware live updates.
+ *
+ * @package Crypto_Tooltip
+ */
 
-    function getResponsiveCoinCount() {
-        // Desktop: 6 coins, Tablet/Mobile: 4 coins
-        var width = $(window).width();
-        if (width >= 1024) {
-            return 6; // Desktop
-        } else {
-            return 4; // Tablet and Mobile
+(function () {
+    'use strict';
+
+    var MOBILE_QUERY = '(max-width: 768px)';
+    var isSetup = false;
+    var activeTooltip = null;
+    var refreshTimer = null;
+    var inFlight = false;
+
+    /**
+     * Format coin price cleanly without truncating sub-cent tokens to $0.00.
+     */
+    function formatPrice(price) {
+        if (!price || price <= 0) {
+            return '0.00';
         }
+        if (price >= 1) {
+            return price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+        if (price >= 0.01) {
+            return price.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+        }
+        return Number(price.toFixed(6)).toString();
     }
 
-    function animateBubbles($container) {
-        $container.find('.crypto-bubble-container').each(function(i, el){
-            $(el).css({opacity:0, transform:'translateY(10px)'});
-            setTimeout(function(){
-                $(el).css({transition:'all 0.5s cubic-bezier(.4,0,.2,1)', opacity:1, transform:'translateY(0)'});
-            }, 100 + i*150);
+    /**
+     * Build seamless marquee clones on desktop only, ensuring track fills wrapper width.
+     */
+    function setupMarquee(isMobile) {
+        var containers = document.querySelectorAll('.crypto-bubble-container');
+        if (!containers.length) {
+            return;
+        }
+
+        var plan = [];
+
+        // Clear any existing clone sets first without interleaving layout reads.
+        containers.forEach(function (container) {
+            container.classList.remove('crypto-marquee-ready');
+            container.querySelectorAll('.crypto-bubble-clone-set').forEach(function (c) {
+                c.remove();
+            });
+        });
+
+        if (isMobile) {
+            return;
+        }
+
+        // Batch DOM geometry reads before mutating the DOM to avoid layout thrashing.
+        containers.forEach(function (container) {
+            var wrapper = container.closest('.crypto-tooltip-wrapper');
+            var origBubbles = container.querySelectorAll('.crypto-bubble:not(.crypto-bubble-clone)');
+            if (!origBubbles.length) {
+                return;
+            }
+
+            var wrapperWidth = wrapper ? wrapper.clientWidth : 0;
+            var trackWidth = container.scrollWidth;
+            var halfSets = (wrapperWidth > 0 && trackWidth > 0 && trackWidth < wrapperWidth)
+                ? Math.min(4, Math.ceil(wrapperWidth / trackWidth))
+                : 1;
+
+            plan.push({
+                container: container,
+                origBubbles: origBubbles,
+                halfSets: halfSets
+            });
+        });
+
+        // Apply DOM writes in a single pass.
+        plan.forEach(function (item) {
+            var fragment = document.createDocumentFragment();
+            var origCopies = item.halfSets - 1;
+            var totalClones = (origCopies * 2) + 1; // Base (1) + totalClones = 2 * halfSets for -50% loop
+
+            for (var s = 0; s < totalClones; s++) {
+                var wrapSet = document.createElement('span');
+                wrapSet.className = 'crypto-bubble-clone-set';
+                wrapSet.setAttribute('aria-hidden', 'true');
+
+                item.origBubbles.forEach(function (bubble) {
+                    var clone = bubble.cloneNode(true);
+                    clone.classList.add('crypto-bubble-clone');
+                    clone.setAttribute('tabindex', '-1');
+                    clone.setAttribute('aria-hidden', 'true');
+                    wrapSet.appendChild(clone);
+                });
+
+                fragment.appendChild(wrapSet);
+            }
+
+            item.container.appendChild(fragment);
+            var pillCount = item.origBubbles.length * item.halfSets;
+            item.container.style.setProperty('--crypto-marquee-duration', Math.max(20, pillCount * 4.5) + 's');
+            item.container.classList.add('crypto-marquee-ready');
         });
     }
 
-    function showTooltip($bubble) {
-        var tooltip = $bubble.find('.crypto-tooltip-popup');
-        if (tooltip.length === 0) {
-            tooltip = $('<div class="crypto-tooltip-popup">' + $bubble.attr('data-tooltip') + '</div>');
-            $bubble.append(tooltip);
+    /**
+     * Clamp edge tooltip horizontal position within viewport on activation.
+     */
+    function adjustTooltipBounds(bubble) {
+        bubble.style.removeProperty('--crypto-tt-shift');
+
+        var rect = bubble.getBoundingClientRect();
+        var tooltipText = bubble.getAttribute('data-tooltip') || '';
+        var estHalfWidth = Math.max(85, Math.min(180, (tooltipText.length * 6.5 + 24) / 2));
+        var centerX = rect.left + (rect.width / 2);
+        var margin = 12;
+        var vw = document.documentElement.clientWidth || window.innerWidth;
+        var shift = 0;
+
+        if (centerX - estHalfWidth < margin) {
+            shift = Math.ceil(margin - (centerX - estHalfWidth));
+        } else if (centerX + estHalfWidth > vw - margin) {
+            shift = Math.floor((vw - margin) - (centerX + estHalfWidth));
         }
-        tooltip.fadeIn(200);
-    }
 
-    function hideTooltip($bubble) {
-        $bubble.find('.crypto-tooltip-popup').fadeOut(200);
-    }
-
-    function handleSwipe($container, direction) {
-        var $bubbles = $container.find('.crypto-bubble-container');
-        var $visible = $bubbles.filter(':visible');
-        var currentIndex = $visible.index();
-        var totalVisible = $visible.length;
-
-        if (direction === 'left' && currentIndex < totalVisible - 1) {
-            // Swipe left: show next bubble
-            $visible.eq(currentIndex + 1).show();
-        } else if (direction === 'right' && currentIndex > 0) {
-            // Swipe right: show previous bubble
-            $visible.eq(currentIndex - 1).show();
+        if (shift !== 0) {
+            bubble.style.setProperty('--crypto-tt-shift', shift + 'px');
         }
     }
 
-    $(document).ready(function(){
-        var $container = $('.crypto-bubble-container');
-        if ($container.length) {
-            animateBubbles($container);
-            
-            // Initial responsive adjustment on page load
-            var responsiveCount = getResponsiveCoinCount();
-            var currentCount = $container.find('.crypto-bubble-container').length;
-            
-            console.log('Crypto Tooltip: Screen width:', $(window).width(), 'Responsive count:', responsiveCount, 'Current count:', currentCount);
-            
-            if (responsiveCount !== currentCount) {
-                // Need different coin count, make AJAX call to get correct count
-                console.log('Crypto Tooltip: Adjusting coin count from', currentCount, 'to', responsiveCount);
-                var postData = { 
-                    action: 'crypto_tooltip_refresh',
-                    coins_count: responsiveCount
-                };
-                $.ajax({
-                    url: cryptoTooltipAjax.ajax_url,
-                    type: 'POST',
-                    data: postData,
-                    success: function(response) {
-                        if (response) {
-                            console.log('Crypto Tooltip: Successfully loaded', responsiveCount, 'coins');
-                            $('.crypto-bubble-container').replaceWith(response);
-                            animateBubbles($('.crypto-bubble-container'));
-                        }
-                    },
-                    error: function(xhr, status, error) {
-                        console.error('Crypto Tooltip: Failed to adjust coin count:', error);
-                    }
-                });
+    function setActiveBubble(bubble) {
+        if (activeTooltip && activeTooltip !== bubble) {
+            activeTooltip.classList.remove('tooltip-active');
+            activeTooltip.setAttribute('aria-expanded', 'false');
+        }
+
+        if (!bubble || bubble.classList.contains('tooltip-active')) {
+            if (bubble) {
+                bubble.classList.remove('tooltip-active');
+                bubble.setAttribute('aria-expanded', 'false');
+            }
+            activeTooltip = null;
+            return;
+        }
+
+        adjustTooltipBounds(bubble);
+        bubble.classList.add('tooltip-active');
+        bubble.setAttribute('aria-expanded', 'true');
+        activeTooltip = bubble;
+    }
+
+    /**
+     * Passive-friendly delegated click and keyboard interactions (no touch scroll blocking).
+     */
+    function setupInteractions() {
+        document.addEventListener('click', function (e) {
+            var bubble = e.target.closest('.crypto-bubble');
+            if (bubble && e.target.closest('.crypto-tooltip-wrapper')) {
+                setActiveBubble(bubble);
+                return;
+            }
+            if (activeTooltip) {
+                setActiveBubble(null);
+            }
+        });
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && activeTooltip) {
+                setActiveBubble(null);
+                return;
+            }
+            if (e.key === 'Enter' || e.key === ' ') {
+                var bubble = e.target.closest('.crypto-bubble');
+                if (bubble && e.target.closest('.crypto-tooltip-wrapper')) {
+                    e.preventDefault();
+                    setActiveBubble(bubble);
+                }
+            }
+        });
+
+        // Keep desktop hover tooltips inside narrow panes if hovered near left/right edge.
+        document.addEventListener('pointerenter', function (e) {
+            var bubble = e.target && e.target.closest ? e.target.closest('.crypto-bubble') : null;
+            if (bubble && e.pointerType === 'mouse') {
+                adjustTooltipBounds(bubble);
+            }
+        }, true);
+    }
+
+    /**
+     * In-place update of coin data from JSON payload without CSS selector injection.
+     */
+    function updateCoinsInPlace(coins) {
+        var allBubbles = document.querySelectorAll('.crypto-bubble');
+        if (!allBubbles.length) {
+            return;
+        }
+
+        var bySymbol = {};
+        coins.forEach(function (coin) {
+            if (coin && !coin.error && coin.symbol) {
+                bySymbol[String(coin.symbol).toUpperCase()] = coin;
+            }
+        });
+
+        allBubbles.forEach(function (bubble) {
+            var symbol = String(bubble.dataset.symbol || '').toUpperCase();
+            var coin = bySymbol[symbol];
+            if (!coin) {
+                return;
+            }
+
+            var price = parseFloat(coin.price) || 0;
+            var change = parseFloat(coin.percent_change_24h) || 0;
+            var changeStr = (change >= 0 ? '+' : '') + change.toFixed(2);
+            var changeClass = change >= 0 ? 'positive' : 'negative';
+            var newText = changeStr + '%';
+            var tooltip = (coin.name || symbol) + ' - $' + formatPrice(price) + ' (' + newText + ' 24h)';
+
+            bubble.setAttribute('data-tooltip', tooltip);
+            bubble.setAttribute('aria-label', (coin.name || symbol) + ' price $' + formatPrice(price) + ', 24 hour change ' + newText);
+
+            var changeEl = bubble.querySelector('.crypto-change');
+            if (changeEl && changeEl.textContent !== newText) {
+                changeEl.textContent = newText;
+                changeEl.className = 'crypto-change ' + changeClass;
+
+                var tickClass = change >= 0 ? 'tick-up' : 'tick-down';
+                bubble.classList.remove('tick-up', 'tick-down');
+                bubble.classList.add(tickClass);
+                setTimeout(function () {
+                    bubble.classList.remove(tickClass);
+                }, 600);
+            }
+        });
+    }
+
+    /**
+     * Visibility-aware auto-refresh aligned with server/CDN cache interval.
+     */
+    function setupAutoRefresh() {
+        if (typeof cryptoTooltipConfig === 'undefined' || !cryptoTooltipConfig.auto_refresh || !cryptoTooltipConfig.rest_url) {
+            return;
+        }
+
+        var intervalSec = Math.max(300, Math.min(3600, parseInt(cryptoTooltipConfig.refresh_interval, 10) || 300));
+        var intervalMs = intervalSec * 1000;
+
+        function fetchLatest() {
+            if (inFlight || document.hidden) {
+                return;
+            }
+            inFlight = true;
+
+            var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            var timeoutId = controller ? setTimeout(function () { controller.abort(); }, 8000) : null;
+
+            fetch(cryptoTooltipConfig.rest_url, {
+                method: 'GET',
+                headers: { 'Accept': 'application/json' },
+                signal: controller ? controller.signal : undefined
+            })
+            .then(function (res) {
+                if (!res.ok) {
+                    throw new Error('HTTP ' + res.status);
+                }
+                return res.json();
+            })
+            .then(function (json) {
+                if (json && json.success && Array.isArray(json.data)) {
+                    updateCoinsInPlace(json.data);
+                }
+            })
+            .catch(function (err) {
+                if (err && err.name !== 'AbortError') {
+                    console.warn('[CryptoTooltip] Refresh skipped:', err);
+                }
+            })
+            .finally(function () {
+                if (timeoutId) {
+                    clearTimeout(timeoutId);
+                }
+                inFlight = false;
+            });
+        }
+
+        function startTimer() {
+            if (refreshTimer) {
+                return;
+            }
+            refreshTimer = setInterval(fetchLatest, intervalMs);
+        }
+
+        function stopTimer() {
+            if (refreshTimer) {
+                clearInterval(refreshTimer);
+                refreshTimer = null;
+            }
+        }
+
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) {
+                stopTimer();
             } else {
-                console.log('Crypto Tooltip: No adjustment needed');
-            }
-            
-            // Handle window resize for responsive coin count
-            var resizeTimeout;
-            $(window).on('resize', function() {
-                clearTimeout(resizeTimeout);
-                resizeTimeout = setTimeout(function() {
-                    var newResponsiveCount = getResponsiveCoinCount();
-                    var currentVisibleCount = $container.find('.crypto-bubble-container:visible').length;
-                    
-                    console.log('Crypto Tooltip: Window resized, new responsive count:', newResponsiveCount, 'currently visible:', currentVisibleCount);
-                    
-                    if (newResponsiveCount !== currentVisibleCount) {
-                        console.log('Crypto Tooltip: Adjusting coin count due to resize');
-                        var postData = { 
-                            action: 'crypto_tooltip_refresh',
-                            coins_count: newResponsiveCount
-                        };
-                        $.ajax({
-                            url: cryptoTooltipAjax.ajax_url,
-                            type: 'POST',
-                            data: postData,
-                            success: function(response) {
-                                if (response) {
-                                    console.log('Crypto Tooltip: Successfully adjusted coin count after resize');
-                                    $('.crypto-bubble-container').replaceWith(response);
-                                    animateBubbles($('.crypto-bubble-container'));
-                                }
-                            },
-                            error: function(xhr, status, error) {
-                                console.error('Crypto Tooltip: Failed to adjust coin count after resize:', error);
-                            }
-                        });
-                    }
-                }, 250); // Debounce resize events
-            });
-            
-            // Desktop hover
-            $container.on('mouseenter', '.crypto-bubble-container', function(){
-                showTooltip($(this));
-            }).on('mouseleave', '.crypto-bubble-container', function(){
-                hideTooltip($(this));
-            });
-            // Click to open modal
-            $container.on('click', '.crypto-bubble-container', function(e){
-                e.preventDefault();
-                e.stopPropagation();
-                var symbol = $(this).find('.crypto-symbol').text().trim();
-                if (symbol) {
-                    openCoinModal(symbol);
-                }
-            });
-            // Mobile touch
-            $container.on('touchstart', '.crypto-bubble-container', function(e){
-                touchStartX = e.originalEvent.touches[0].clientX;
-                touchStartY = e.originalEvent.touches[0].clientY;
-                e.preventDefault();
-                var $this = $(this);
-                if ($this.hasClass('active')) {
-                    hideTooltip($this);
-                    $this.removeClass('active');
-                } else {
-                    $('.crypto-bubble-container.active').removeClass('active').each(function(){
-                        hideTooltip($(this));
-                    });
-                    showTooltip($this);
-                    $this.addClass('active');
-                }
-            });
-
-            // Swipe gesture handling
-            $container.on('touchmove', '.crypto-bubble-container', function(e){
-                touchEndX = e.originalEvent.touches[0].clientX;
-                touchEndY = e.originalEvent.touches[0].clientY;
-            });
-
-            $container.on('touchend', '.crypto-bubble-container', function(e){
-                var deltaX = touchStartX - touchEndX;
-                var deltaY = touchStartY - touchEndY;
-                var minSwipeDistance = 50;
-
-                if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > minSwipeDistance) {
-                    if (deltaX > 0) {
-                        // Swipe left
-                        handleSwipe($container, 'left');
-                    } else {
-                        // Swipe right
-                        handleSwipe($container, 'right');
-                    }
-                }
-            });
-        }
-        // Optional auto-refresh every 60 seconds
-        if (typeof cryptoTooltipAjax !== 'undefined' && cryptoTooltipAjax.auto_refresh) {
-            setInterval(function(){
-                var postData = { 
-                    action: 'crypto_tooltip_refresh',
-                    coins_count: getResponsiveCoinCount()
-                };
-                $.ajax({
-                    url: cryptoTooltipAjax.ajax_url,
-                    type: 'POST',
-                    data: postData,
-                    success: function(response) {
-                        if (response) {
-                            $('.crypto-bubble-container').replaceWith(response);
-                            animateBubbles($('.crypto-bubble-container'));
-                            // Cache successful response for offline use
-                            try {
-                                localStorage.setItem('crypto_tooltip_cache', JSON.stringify({
-                                    data: response,
-                                    timestamp: Date.now()
-                                }));
-                            } catch (e) {
-                                console.log('Failed to cache crypto data:', e);
-                            }
-                        }
-                    },
-                    error: function() {
-                        // Try to load from localStorage cache when offline
-                        try {
-                            var cached = localStorage.getItem('crypto_tooltip_cache');
-                            if (cached) {
-                                var cacheData = JSON.parse(cached);
-                                if (cacheData.timestamp && (Date.now() - cacheData.timestamp < 3600000)) { // 1 hour
-                                    $('.crypto-bubble-container').replaceWith(cacheData.data);
-                                    animateBubbles($('.crypto-bubble-container'));
-                                    console.log('Loaded crypto data from cache');
-                                }
-                            }
-                        } catch (e) {
-                            console.log('Failed to load cached crypto data:', e);
-                        }
-                    }
-                });
-            }, 60000);
-        }
-    // No client-side insertion fallback: placement is handled server-side.
-    });
-
-    // Modal functionality - simplified
-    function openCoinModal(symbol) {
-        var $modal = $('#crypto-modal');
-        var $loading = $modal.find('.crypto-modal-loading');
-        var $body = $modal.find('.crypto-modal-body');
-
-        // Show modal with loading state
-        $loading.show();
-        $body.hide();
-        $modal.fadeIn(200);
-
-        // Fetch coin details
-        $.ajax({
-            url: cryptoTooltipAjax.ajax_url,
-            type: 'POST',
-            data: {
-                action: 'crypto_tooltip_details',
-                symbol: symbol,
-                _wpnonce: cryptoTooltipAjax.details_nonce
-            },
-            success: function(response) {
-                if (response.error) {
-                    alert('Error: ' + response.error);
-                    closeCoinModal();
-                    return;
-                }
-                populateModal(response);
-            },
-            error: function() {
-                alert('Failed to load coin details. Please try again.');
-                closeCoinModal();
+                startTimer();
             }
         });
-    }
 
-    function populateModal(data) {
-        var $modal = $('#crypto-modal');
-        var $body = $modal.find('.crypto-modal-body');
-
-        // Populate basic info
-        $body.find('.crypto-coin-name').text(data.name || 'Unknown');
-        $body.find('.crypto-coin-symbol').text('(' + (data.symbol || 'N/A') + ')');
-        $body.find('.crypto-rank-value').text(data.rank || 'N/A');
-        $body.find('.crypto-price-value').text('$' + (data.price ? parseFloat(data.price).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : 'N/A'));
-
-        // Populate stats
-        $body.find('.crypto-market-cap').text(data.market_cap ? formatLargeNumber(data.market_cap) : 'N/A');
-        $body.find('.crypto-volume-24h').text(data.volume_24h ? formatLargeNumber(data.volume_24h) : 'N/A');
-        $body.find('.crypto-circulating-supply').text(data.circulating_supply ? formatLargeNumber(data.circulating_supply, 0) : 'N/A');
-        $body.find('.crypto-max-supply').text(data.max_supply ? formatLargeNumber(data.max_supply, 0) : '∞');
-        $body.find('.crypto-symbol-small').text(data.symbol || 'N/A');
-
-        // Price changes
-        updatePriceChange('.crypto-change-1h', data.change_1h);
-        updatePriceChange('.crypto-change-24h', data.change_24h);
-        updatePriceChange('.crypto-change-7d', data.change_7d);
-
-        // Timestamp
-        if (data.last_updated) {
-            $body.find('.crypto-timestamp').text(new Date(data.last_updated * 1000).toLocaleString());
-        }
-
-        // Show content
-        $modal.find('.crypto-modal-loading').hide();
-        $body.show();
-    }
-
-    function updatePriceChange(selector, change) {
-        var $element = $(selector);
-        var $value = $element.find('.value');
-        if (typeof change === 'number') {
-            var formatted = (change >= 0 ? '+' : '') + change.toFixed(2) + '%';
-            $value.text(formatted);
-            $element.removeClass('positive negative').addClass(change >= 0 ? 'positive' : 'negative');
-        } else {
-            $value.text('N/A');
-            $element.removeClass('positive negative');
+        if (!document.hidden) {
+            startTimer();
         }
     }
 
-    function closeCoinModal() {
-        $('#crypto-modal').fadeOut(200);
-    }
+    /**
+     * Watch breakpoint transitions cleanly via matchMedia (ignores mobile URL-bar scroll resize).
+     */
+    function setupResponsiveObserver() {
+        if (typeof window.matchMedia === 'function') {
+            var mql = window.matchMedia(MOBILE_QUERY);
+            setupMarquee(mql.matches);
 
-    function formatLargeNumber(num, decimals = 2) {
-        if (!num || num === 0) return 'N/A';
-        num = parseFloat(num);
-        if (num >= 1e12) return (num / 1e12).toFixed(decimals) + 'T';
-        if (num >= 1e9) return (num / 1e9).toFixed(decimals) + 'B';
-        if (num >= 1e6) return (num / 1e6).toFixed(decimals) + 'M';
-        if (num >= 1e3) return (num / 1e3).toFixed(decimals) + 'K';
-        return num.toFixed(decimals);
-    }
+            var onBreakpointChange = function (e) {
+                if (activeTooltip) {
+                    setActiveBubble(null);
+                }
+                setupMarquee(e.matches);
+            };
 
-    // Modal event handlers
-    $(document).on('click', '.crypto-modal-overlay, .crypto-modal-close', closeCoinModal);
-    $(document).on('keydown', function(e) {
-        if (e.keyCode === 27 && $('#crypto-modal').is(':visible')) {
-            closeCoinModal();
+            if (typeof mql.addEventListener === 'function') {
+                mql.addEventListener('change', onBreakpointChange);
+            } else if (typeof mql.addListener === 'function') {
+                mql.addListener(onBreakpointChange);
+            }
+            return;
         }
-    });
 
-})(jQuery);
+        setupMarquee(window.innerWidth <= 768);
+    }
+
+    function init() {
+        if (isSetup) {
+            return;
+        }
+        isSetup = true;
+
+        if (!document.querySelector('.crypto-tooltip-wrapper')) {
+            return;
+        }
+
+        setupResponsiveObserver();
+        setupInteractions();
+        setupAutoRefresh();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+})();
